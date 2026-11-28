@@ -3,14 +3,16 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MyEduSpace</title>
 <style>body{font-family:sans-serif;display:grid;place-items:center;height:100vh;margin:0}
-input,button{font-size:1.2rem;padding:.6rem}</style></head>
+form{display:grid;gap:.6rem;width:260px}input,button{font-size:1.2rem;padding:.6rem}</style></head>
 <body><form onsubmit="go(event)">
   <h1>MyEduSpace</h1>
-  <input id="r" placeholder="Όνομα αίθουσας" required>
+  <input id="r" placeholder="Μάθημα" required>
+  <input id="c" placeholder="Κωδικός" inputmode="numeric" maxlength="4">
   <button>Είσοδος</button>
 </form>
 <script>
 function go(e){e.preventDefault();
-  const n=document.getElementById('r').value.trim().replace(/\s+/g,'-');
-  location.href='/'+encodeURIComponent(n);}
+  const r=document.getElementById('r').value.trim().toLowerCase().replace(/\s+/g,'-');
+  const c=document.getElementById('c').value.trim();
+  location.href='/'+encodeURIComponent(r)+(c?'#c='+c:'');}
 </script></body></html>

@@ -5,57 +5,67 @@
 <style>
 html,body,#meet{margin:0;height:100%}
 #msg{display:none;height:100%;place-items:center;text-align:center;font-family:sans-serif;font-size:1.3rem;padding:1rem}
-</style></head>
+#msg button{font-size:1.1rem;padding:.5rem 1rem;margin-top:1rem}
+</style>
+<script src="/config.js"></script>
+</head>
 <body><div id="msg"></div><div id="meet"></div>
 <script>
 const APP_ID = 'vpaas-magic-cookie-1ad723c1d26a4e7f9b88d1b545761f54';
-const room = decodeURIComponent(location.pathname.replace(/^\/+|\/+$/g, ''));
+const room = decodeURIComponent(location.pathname.replace(/^\/+|\/+$/g, '')).toLowerCase();
 
 function show(html) {
   document.getElementById('meet').style.display = 'none';
   const m = document.getElementById('msg');
-  m.style.display = 'grid'; m.innerHTML = html;
+  m.style.display = 'grid'; m.innerHTML = '<div>' + html + '</div>';
 }
-
-// Διαβάζει το κλειδί από το link (μία φορά) ή από τη μνήμη του browser
-function readKey() {
+async function sha(s) {
+  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+  return [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+function teacherKey(hp) {
   try {
-    let jwt = new URLSearchParams(location.hash.slice(1)).get('jwt');
-    if (jwt) { localStorage.setItem('mes_jwt', jwt); history.replaceState(null, '', location.pathname); }
-    else jwt = localStorage.getItem('mes_jwt');
+    let jwt = hp.get('jwt');
+    if (jwt) localStorage.setItem('mes_jwt', jwt); else jwt = localStorage.getItem('mes_jwt');
     if (!jwt) return null;
     const b = jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
     const p = JSON.parse(decodeURIComponent(escape(atob(b))));
     if (p.exp * 1000 < Date.now()) { localStorage.removeItem('mes_jwt'); return null; }
-    return { jwt, teacher: p.context?.user?.moderator === 'true' };
+    return p.context?.user?.moderator === 'true' ? jwt : null;
   } catch (e) { return null; }
 }
-
-const key = readKey();
-if (!room) location.href = '/';
-else if (!key) show('🔒 Δεν έχεις πρόσβαση.<br>Ζήτα το προσωπικό σου link από τον καθηγητή.');
-else {
+async function getAccess() {
+  const hp = new URLSearchParams(location.hash.slice(1));
+  history.replaceState(null, '', location.pathname);
+  const t = teacherKey(hp);
+  if (t) return { jwt: t, teacher: true };
+  const code = hp.get('c') || sessionStorage.getItem('mes_c_' + room);
+  if (!code) return null;
+  if (!CODE_HASHES.includes(await sha(room + ':' + code))) return null;
+  sessionStorage.setItem('mes_c_' + room, code);
+  return { jwt: STUDENT_JWT, teacher: false };
+}
+(async () => {
+  if (!room) { location.href = '/'; return; }
+  const acc = await getAccess();
+  if (!acc) { show('🔒 Λάθος ή κενός κωδικός.<br><a href="/">Δοκίμασε ξανά</a>'); return; }
   const s = document.createElement('script');
   s.src = `https://8x8.vc/${APP_ID}/external_api.js`;
-  s.onload = start;
+  s.onload = () => start(acc);
   document.head.appendChild(s);
-}
-
-function start() {
+})();
+function start(acc) {
   const api = new JitsiMeetExternalAPI('8x8.vc', {
     roomName: `${APP_ID}/${room}`,
     parentNode: document.getElementById('meet'),
-    jwt: key.jwt,
-    lang: 'el',
+    jwt: acc.jwt, lang: 'el',
     configOverwrite: {
       subject: 'MyEduSpace – ' + room.replace(/-/g, ' '),
-      prejoinConfig: { enabled: key.teacher },
+      prejoinConfig: { enabled: true },
       startWithVideoMuted: true, startWithAudioMuted: true
     }
   });
-  if (key.teacher) return;
-
-  // Μαθητής: μένει μόνο αν ο καθηγητής είναι μέσα
+  if (acc.teacher) return;
   async function teacherInside() {
     const info = await api.getRoomsInfo();
     const main = info.rooms.find(r => r.isMainRoom) || info.rooms[0];
@@ -64,15 +74,11 @@ function start() {
   api.addListener('videoConferenceJoined', () => setTimeout(async () => {
     if (!(await teacherInside())) {
       api.dispose();
-      show('⏳ Ο καθηγητής δεν έχει συνδεθεί ακόμα.<br>Η σελίδα θα ξαναδοκιμάσει αυτόματα…');
-      setTimeout(() => location.reload(), 20000);
+      show('⏳ Ο καθηγητής δεν έχει συνδεθεί ακόμα.<br><button onclick="location.reload()">Δοκίμασε ξανά</button>');
     }
   }, 2000));
   api.addListener('participantLeft', async () => {
-    if (!(await teacherInside())) {
-      api.dispose();
-      show('✅ Το μάθημα τελείωσε.');
-    }
+    if (!(await teacherInside())) { api.dispose(); show('✅ Το μάθημα τελείωσε.'); }
   });
 }
 </script></body></html>

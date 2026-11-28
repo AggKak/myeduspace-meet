@@ -2,25 +2,77 @@
 <html lang="el"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MyEduSpace</title>
-<style>html,body,#meet{margin:0;height:100%}</style>
-</head><body><div id="meet"></div>
+<style>
+html,body,#meet{margin:0;height:100%}
+#msg{display:none;height:100%;place-items:center;text-align:center;font-family:sans-serif;font-size:1.3rem;padding:1rem}
+</style></head>
+<body><div id="msg"></div><div id="meet"></div>
 <script>
-const APP_ID = 'vpaas-magic-cookie-1ad723c1d26a4e7f9b88d1b545761f54';
-const s = document.createElement('script');
-s.src = `https://8x8.vc/${APP_ID}/external_api.js`;
-s.onload = () => {
-  const name = decodeURIComponent(location.pathname.replace(/^\/+|\/+$/g, ''));
-  const jwt = new URLSearchParams(location.hash.slice(1)).get('jwt') || undefined;
-  new JitsiMeetExternalAPI('8x8.vc', {
-    roomName: `${APP_ID}/${name}`,
+const APP_ID = 'vpaas-magic-cookie-XXXXXXXX';
+const room = decodeURIComponent(location.pathname.replace(/^\/+|\/+$/g, ''));
+
+function show(html) {
+  document.getElementById('meet').style.display = 'none';
+  const m = document.getElementById('msg');
+  m.style.display = 'grid'; m.innerHTML = html;
+}
+
+// Διαβάζει το κλειδί από το link (μία φορά) ή από τη μνήμη του browser
+function readKey() {
+  try {
+    let jwt = new URLSearchParams(location.hash.slice(1)).get('jwt');
+    if (jwt) { localStorage.setItem('mes_jwt', jwt); history.replaceState(null, '', location.pathname); }
+    else jwt = localStorage.getItem('mes_jwt');
+    if (!jwt) return null;
+    const b = jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const p = JSON.parse(decodeURIComponent(escape(atob(b))));
+    if (p.exp * 1000 < Date.now()) { localStorage.removeItem('mes_jwt'); return null; }
+    return { jwt, teacher: p.context?.user?.moderator === 'true' };
+  } catch (e) { return null; }
+}
+
+const key = readKey();
+if (!room) location.href = '/';
+else if (!key) show('🔒 Δεν έχεις πρόσβαση.<br>Ζήτα το προσωπικό σου link από τον καθηγητή.');
+else {
+  const s = document.createElement('script');
+  s.src = `https://8x8.vc/${APP_ID}/external_api.js`;
+  s.onload = start;
+  document.head.appendChild(s);
+}
+
+function start() {
+  const api = new JitsiMeetExternalAPI('8x8.vc', {
+    roomName: `${APP_ID}/${room}`,
     parentNode: document.getElementById('meet'),
-    jwt, lang: 'el',
+    jwt: key.jwt,
+    lang: 'el',
     configOverwrite: {
-      subject: 'MyEduSpace – ' + name.replace(/-/g, ' '),
-      prejoinConfig: { enabled: true },
+      subject: 'MyEduSpace – ' + room.replace(/-/g, ' '),
+      prejoinConfig: { enabled: key.teacher },
       startWithVideoMuted: true, startWithAudioMuted: true
     }
   });
-};
-document.head.appendChild(s);
+  if (key.teacher) return;
+
+  // Μαθητής: μένει μόνο αν ο καθηγητής είναι μέσα
+  async function teacherInside() {
+    const info = await api.getRoomsInfo();
+    const main = info.rooms.find(r => r.isMainRoom) || info.rooms[0];
+    return main.participants.some(p => p.role === 'moderator');
+  }
+  api.addListener('videoConferenceJoined', () => setTimeout(async () => {
+    if (!(await teacherInside())) {
+      api.dispose();
+      show('⏳ Ο καθηγητής δεν έχει συνδεθεί ακόμα.<br>Η σελίδα θα ξαναδοκιμάσει αυτόματα…');
+      setTimeout(() => location.reload(), 20000);
+    }
+  }, 2000));
+  api.addListener('participantLeft', async () => {
+    if (!(await teacherInside())) {
+      api.dispose();
+      show('✅ Το μάθημα τελείωσε.');
+    }
+  });
+}
 </script></body></html>
